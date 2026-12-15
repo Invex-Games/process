@@ -104,6 +104,9 @@ jobs:
           path: '${{ github.workspace }}/.github/publish/Invex.Process.Tests'
 
   PushToNuget:
+    permissions:
+      contents: read
+      id-token: write
     needs: [ TestProjects, PackProjects, SetupBuildInfo ]
     runs-on: ubuntu-latest
     steps:
@@ -123,6 +126,12 @@ jobs:
         with:
           dotnet-version: 11.0.x
 
+      - name: NuGet login
+        id: nuget-login
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841
+        with:
+          user: ${{ vars.NUGET_USER }}
+
       - name: Retrieve Invex.Process
         uses: actions/download-artifact@v8
         with:
@@ -134,7 +143,7 @@ jobs:
         run: dotnet run --project _atom/_atom.csproj -- PushToNuget --skip --headless
         env:
           build-id: ${{ needs.SetupBuildInfo.outputs.build-id }}
-          nuget-push-api-key: ${{ secrets.NUGET_PUSH_API_KEY }}
+          nuget-push-api-key: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
 
   PushToRelease:
     permissions:
