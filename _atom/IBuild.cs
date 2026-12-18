@@ -196,6 +196,36 @@ internal interface IBuild : IWorkflowBuildDefinition,
             .Executes(cancellationToken =>
                 PublishDocFxDocsToGithub(GitHubToken, GeneratedDocsArtifactName, cancellationToken));
 
+    /// <summary>
+    ///     NuGet trusted publishing: exchanges the job's GitHub OIDC token for a short-lived nuget.org API key and
+    ///     injects it as <see cref="NugetApiKey" />, instead of storing a long-lived key as a secret. The nuget.org
+    ///     trusted publishing policy for each workflow file must include the push and unlist scopes.
+    /// </summary>
+    private static IBuildOption[] NugetTrustedPublishingOptions =>
+    [
+        new GitHubTokenPermissionsOption(new Permissions.Exact(new()
+        {
+            Contents = PermissionsLevel.Read,
+            IdTokens = PermissionsLevel.Write,
+        })),
+        new GitHubCustomAdditionalStep
+        {
+            Order = -1,
+            Step = new Step.UsesStep
+            {
+                Id = "nuget-login",
+                Name = "NuGet login",
+                // NuGet/login v1.2.0, pinned to its commit.
+                Uses = "NuGet/login@8d196754b4036150537f80ac539e15c2f1028841",
+                With = new Dictionary<string, Template>
+                {
+                    ["user"] = Tex.Variable("NUGET_USER"),
+                },
+            },
+        },
+        BuildOptions.Inject.Param(nameof(NugetApiKey), Tex.StepOutput("nuget-login", "NUGET_API_KEY")),
+    ];
+
     IReadOnlyList<WorkflowDefinition> IWorkflowBuildDefinition.Workflows =>
     [
         new("Validate")
@@ -278,32 +308,7 @@ internal interface IBuild : IWorkflowBuildDefinition,
                 },
                 new(nameof(PushToNuget))
                 {
-                    Options =
-                    [
-                        // NuGet trusted publishing: exchange the job's GitHub OIDC token for a short-lived nuget.org
-                        // API key, instead of storing a long-lived key as a secret.
-                        new GitHubTokenPermissionsOption(new Permissions.Exact(new()
-                        {
-                            Contents = PermissionsLevel.Read,
-                            IdTokens = PermissionsLevel.Write,
-                        })),
-                        new GitHubCustomAdditionalStep
-                        {
-                            Order = -1,
-                            Step = new Step.UsesStep
-                            {
-                                Id = "nuget-login",
-                                Name = "NuGet login",
-                                // NuGet/login v1.2.0, pinned to its commit.
-                                Uses = "NuGet/login@8d196754b4036150537f80ac539e15c2f1028841",
-                                With = new Dictionary<string, Template>
-                                {
-                                    ["user"] = Tex.Variable("NUGET_USER"),
-                                },
-                            },
-                        },
-                        BuildOptions.Inject.Param(nameof(NugetApiKey), Tex.StepOutput("nuget-login", "NUGET_API_KEY")),
-                    ],
+                    Options = [..NugetTrustedPublishingOptions],
                 },
                 new(nameof(PushToRelease))
                 {
@@ -366,7 +371,7 @@ internal interface IBuild : IWorkflowBuildDefinition,
                     Options =
                     [
                         BuildOptions.Target.SuppressArtifactPublishing,
-                        BuildOptions.Inject.Secret(nameof(NugetApiKey))
+                        ..NugetTrustedPublishingOptions,
                     ],
                 },
             ],
